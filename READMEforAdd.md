@@ -1,1 +1,1 @@
-Added a multiplication function
+Added an addition function
