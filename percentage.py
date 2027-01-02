@@ -1,0 +1,1 @@
+def percentage(a,b):
