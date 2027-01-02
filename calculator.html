@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Calculator</title>
+<!-- Stack: UI UX Pro Max design rules + Tailwind-style utility look (inlined so it works offline),
+     GSAP animation, Lenis smooth scroll, Vanta animated background,
+     React Bits spotlight pattern hand-applied (single file, no React). -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r134/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/vanta@latest/dist/vanta.waves.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script src="https://unpkg.com/lenis@1.1.14/dist/lenis.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body {
+    font-family:'Space Grotesk',system-ui,sans-serif; min-height:100vh;
+    display:flex; align-items:center; justify-content:center; padding:16px;
+    background:radial-gradient(900px 600px at 20% 0%, #0e3a30 0%, #071512 55%, #04100d 100%);
+    color:#fff;
+  }
+  #vanta-bg { position:fixed; inset:0; z-index:0; }
+  #card {
+    position:relative; z-index:1; width:100%; max-width:380px;
+    background:rgba(11,32,27,.92); backdrop-filter:blur(18px);
+    border:1px solid rgba(94,234,212,.18); border-radius:28px;
+    box-shadow:0 30px 70px rgba(0,0,0,.6); padding:20px; overflow:hidden;
+  }
+  #card::before { /* React Bits spotlight */
+    content:""; position:absolute; inset:0; pointer-events:none;
+    background:radial-gradient(420px circle at var(--mx,50%) var(--my,50%), rgba(45,212,191,.15), transparent 65%);
+  }
+  .head { display:flex; align-items:center; justify-content:space-between; margin-bottom:16px; position:relative; }
+  .head h1 { font-size:19px; font-weight:700; letter-spacing:.02em; }
+  .head span { font-size:10px; letter-spacing:.22em; text-transform:uppercase; color:rgba(153,246,228,.65); }
+  .screen {
+    background:rgba(0,0,0,.45); border:1px solid rgba(255,255,255,.06);
+    border-radius:18px; padding:16px 20px; margin-bottom:16px; text-align:right; position:relative;
+  }
+  #history { font-family:'JetBrains Mono',monospace; font-size:14px; color:rgba(153,246,228,.55); height:20px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #display { font-family:'JetBrains Mono',monospace; font-size:48px; font-weight:600; line-height:1.15; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #keys { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; position:relative; }
+  .key {
+    height:64px; border:none; border-radius:16px; font-family:inherit;
+    font-size:22px; font-weight:500; cursor:pointer; user-select:none;
+    transition:transform .08s ease, background .15s ease;
+  }
+  .key:active { transform:scale(.94); }
+  .key:focus-visible { outline:2px solid #2dd4bf; outline-offset:2px; }
+  .num { background:rgba(255,255,255,.07); color:#fff; }
+  .num:hover { background:rgba(255,255,255,.14); }
+  .fn { background:rgba(94,234,212,.12); color:#99f6e4; }
+  .fn:hover { background:rgba(94,234,212,.22); }
+  .op { background:rgba(45,212,191,.22); color:#ccfbf1; }
+  .op:hover { background:rgba(45,212,191,.34); }
+  .eq { background:#2dd4bf; color:#04211b; font-weight:700; box-shadow:0 10px 26px rgba(45,212,191,.35); grid-column: 1/-1;}
+  .eq:hover { background:#5eead4; }
+  .hint { text-align:center; font-size:11px; color:rgba(255,255,255,.35); margin-top:16px; position:relative; }
+  @media (prefers-reduced-motion: reduce) { .key { transition:none; } }
+</style>
+</head>
+<body>
+<div id="vanta-bg"></div>
+
+<main id="card">
+  <div class="head"><h1>Calculator</h1><span>feat/calculator</span></div>
+  <div class="screen">
+    <div id="history">&nbsp;</div>
+    <div id="display" aria-live="polite">0</div>
+  </div>
+  <div id="keys"></div>
+  <p class="hint">Keyboard bhi chalega — number, + − * /, Enter, Backspace</p>
+</main>
+
+<script>
+if (window.Lenis) new Lenis({ autoRaf: true });
+if (window.VANTA && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  VANTA.WAVES({ el:'#vanta-bg', mouseControls:true, touchControls:true,
+    color:0x0b3b32, shininess:28, waveHeight:14, waveSpeed:0.7, zoom:0.9 });
+}
+if (window.gsap) gsap.from('#card', { y:28, opacity:0, duration:.7, ease:'power3.out' });
+const card = document.getElementById('card');
+card.addEventListener('pointermove', e => {
+  const r = card.getBoundingClientRect();
+  card.style.setProperty('--mx', ((e.clientX-r.left)/r.width*100)+'%');
+  card.style.setProperty('--my', ((e.clientY-r.top)/r.height*100)+'%');
+});
+
+const display = document.getElementById('display');
+const historyEl = document.getElementById('history');
+let current='0', previous=null, operator=null, justEvaluated=false;
+const OPS = { '+':(a,b)=>a+b, '−':(a,b)=>a-b, '×':(a,b)=>a*b, '÷':(a,b)=> b===0 ? null : a/b };
+
+function fmt(n){
+  if (n===null || !isFinite(n)) return 'Error';
+  const r = Math.round(n*1e10)/1e10;
+  return String(r).length>14 ? r.toExponential(6) : String(r);
+}
+function render(){
+  display.textContent = current;
+  historyEl.textContent = (previous!==null && operator) ? previous+' '+operator : ' ';
+}
+function inputDigit(d){
+  if (justEvaluated || current==='Error'){ current=d; justEvaluated=false; }
+  else current = current==='0' ? d : (current.replace('-','').length<14 ? current+d : current);
+  render();
+}
+function inputDot(){
+  if (justEvaluated || current==='Error'){ current='0.'; justEvaluated=false; }
+  else if (!current.includes('.')) current+='.';
+  render();
+}
+function setOperator(op){
+  if (current==='Error') return;
+  if (previous!==null && operator && !justEvaluated) evaluate(false);
+  previous=current; operator=op; justEvaluated=true; render();
+}
+function evaluate(final=true){
+  if (previous===null || !operator) return;
+  const result = OPS[operator](parseFloat(previous), parseFloat(current));
+  historyEl.textContent = previous+' '+operator+' '+current+' =';
+  current = fmt(result); previous=null; operator=null; justEvaluated=final;
+  display.textContent = current;
+  if (window.gsap) gsap.fromTo(display,{scale:.96},{scale:1,duration:.18,ease:'power2.out'});
+}
+function clearAll(){ current='0'; previous=null; operator=null; justEvaluated=false; render(); }
+function backspace(){
+  if (justEvaluated || current==='Error') return clearAll();
+  current = current.length>1 ? current.slice(0,-1) : '0';
+  if (current==='-') current='0';
+  render();
+}
+function percent(){ if (current!=='Error'){ current=fmt(parseFloat(current)/100); render(); } }
+function squareRoot(){
+  if (current !== 'Error') {
+    const number = parseFloat(current);
+
+    if (number < 0) {
+      current = 'Error';
+    } else {
+      current = fmt(Math.sqrt(number));
+    }
+
+    justEvaluated = true;
+    render();
+  }
+}
+function toggleSign(){ if (current!=='0' && current!=='Error'){ current = current.startsWith('-') ? current.slice(1) : '-'+current; render(); } }
+
+const KEYS = [
+  ['AC','fn',clearAll], ['⌫','fn',backspace], ['%','fn',percent], ['√','fn',squareRoot],
+  ['7','num',()=>inputDigit('7')], ['8','num',()=>inputDigit('8')], ['9','num',()=>inputDigit('9')], ['÷','op',()=>setOperator('÷')],
+  ['4','num',()=>inputDigit('4')], ['5','num',()=>inputDigit('5')], ['6','num',()=>inputDigit('6')], ['×','op',()=>setOperator('×')],
+  ['1','num',()=>inputDigit('1')], ['2','num',()=>inputDigit('2')], ['3','num',()=>inputDigit('3')], ['−','op',()=>setOperator('−')],
+  ['±','num',toggleSign], ['0','num',()=>inputDigit('0')], ['.','num',inputDot], ['+','op',()=>setOperator('+')],
+  ['=','eq',()=>evaluate(true)],
+];
+const keysEl = document.getElementById('keys');
+KEYS.forEach(([label,type,fn])=>{
+  const b=document.createElement('button');
+  b.textContent=label; b.type='button'; b.className='key '+type;
+  b.addEventListener('click',fn);
+  keysEl.appendChild(b);
+});
+if (window.gsap) gsap.from('.key',{opacity:0,y:10,duration:.35,stagger:.018,ease:'power2.out',delay:.15});
+
+document.addEventListener('keydown',e=>{
+  if (/^[0-9]$/.test(e.key)) inputDigit(e.key);
+  else if (e.key==='.') inputDot();
+  else if (e.key==='+') setOperator('+');
+  else if (e.key==='-') setOperator('−');
+  else if (e.key==='*') setOperator('×');
+  else if (e.key==='/'){ e.preventDefault(); setOperator('÷'); }
+  else if (e.key==='Enter' || e.key==='=') evaluate(true);
+  else if (e.key==='Backspace') backspace();
+  else if (e.key==='Escape') clearAll();
+  else if (e.key==='%') percent();
+});
+render();
+</script>
+</body>
+</html>
